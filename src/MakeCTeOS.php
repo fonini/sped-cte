@@ -227,6 +227,21 @@ class MakeCTeOS
      */
     protected $gPagAntecipado;
     /**
+     * Grupo de tributacao do Simples Nacional do IBS/CBS (NT 2026.005).
+     * @var DOMElement|null
+     */
+    protected $gTribSN;
+    /**
+     * Grupo de multa e juros (NT 2026.005) - chave do CT-e referenciado.
+     * @var DOMElement|null
+     */
+    protected $gMultaJuros;
+    /**
+     * Tipo de Regime de Apuracao do IBS e da CBS do emitente (NT 2026.005).
+     * @var DOMElement|null
+     */
+    protected $tpRegimeIBSCBS;
+    /**
      * @var DOMElement
      */
     protected $ICMS;
@@ -349,6 +364,10 @@ class MakeCTeOS
         if (!empty($this->gPagAntecipado)) {
             $this->dom->appChild($this->ide, $this->gPagAntecipado, 'Falta tag "ide"');
         }
+        // NT 2026.005 - Grupo de multa e juros (apos gPagAntecipado, na ordem do XSD).
+        if (!empty($this->gMultaJuros)) {
+            $this->dom->appChild($this->ide, $this->gMultaJuros, 'Falta tag "ide"');
+        }
         $this->dom->appChild($this->infCte, $this->ide, 'Falta tag "infCte"');
         if (!empty($this->compl)) {
             foreach ($this->obsCont as $obsCont) {
@@ -362,9 +381,13 @@ class MakeCTeOS
         // inclui o Node enderEmit dentro do emit antes da tag CRT
         $node = $this->emit->getElementsByTagName("CRT")->item(0);
         $this->emit->insertBefore($this->enderEmit, $node);
-        // NT 2026.002 §4: ISUFEmit entre enderEmit e CRT (ordem do XSD)
+        // Ordem do XSD: enderEmit, CRT, ISUFEmit, tpRegimeIBSCBS
         if (!empty($this->ISUFEmit)) {
-            $this->emit->insertBefore($this->ISUFEmit, $node);
+            $this->dom->appChild($this->emit, $this->ISUFEmit, 'Falta tag "emit"');
+        }
+        // NT 2026.005 - Tipo de Regime de Apuracao do IBS e da CBS
+        if (!empty($this->tpRegimeIBSCBS)) {
+            $this->dom->appChild($this->emit, $this->tpRegimeIBSCBS, 'Falta tag "emit"');
         }
 
         $this->dom->appChild($this->infCte, $this->emit, 'Falta tag "infCte"');
@@ -401,13 +424,17 @@ class MakeCTeOS
                 if (isset($this->gTribCompraGov)) {
                     $this->dom->appChild($node, $this->gTribCompraGov, 'Falta tag "gIBSCBS"');
                 }
+                // NT 2026.005 - gTribSN apos gIBSCBS e antes de gEstornoCred
+                if (isset($this->gTribSN)) {
+                    $this->dom->appChild($this->IBSCBS, $this->gTribSN, 'Falta tag "IBSCBS"');
+                }
                 if (isset($this->gEstornoCred)) {
                     $this->dom->appChild($this->IBSCBS, $this->gEstornoCred, 'Falta tag "IBSCBS"');
                 }
                 $this->dom->appChild($this->imp, $this->IBSCBS, 'Falta tag "imp"');
-                if (isset($this->vTotDFe)) {
-                    $this->dom->appChild($this->imp, $this->vTotDFe, 'Falta tag "imp"');
-                }
+            }
+            if (isset($this->vTotDFe)) {
+                $this->dom->appChild($this->imp, $this->vTotDFe, 'Falta tag "imp"');
             }
         }
 
@@ -897,14 +924,19 @@ class MakeCTeOS
             'xNome',
             'xFant',
             'CRT',
-            'ISUFEmit'
+            'ISUFEmit',
+            'tpRegimeIBSCBS'
         ];
         $std = $this->equilizeParameters($std, $possible);
         $identificador = '#97 <emit> - ';
         $this->emit = $this->dom->createElement('emit');
-        // NT 2026.002 §4: criado aqui e inserido antes do CRT no monta() (ordem do XSD).
+        // NT 2026.002 §4: criado aqui e anexado apos o CRT no monta() (ordem do XSD).
         $this->ISUFEmit = !empty($std->ISUFEmit)
             ? $this->dom->createElement('ISUFEmit', $std->ISUFEmit)
+            : null;
+        // NT 2026.005: criado aqui e anexado apos ISUFEmit no monta() (ordem do XSD).
+        $this->tpRegimeIBSCBS = (isset($std->tpRegimeIBSCBS) && $std->tpRegimeIBSCBS !== '')
+            ? $this->dom->createElement('tpRegimeIBSCBS', (string) $std->tpRegimeIBSCBS)
             : null;
         $this->dom->addChild(
             $this->emit,
@@ -2533,6 +2565,89 @@ class MakeCTeOS
             "# <gPagAntecipado> - Chave de acesso do CT-e de antecipacao de pagamento"
         );
         return $this->gPagAntecipado;
+    }
+
+    /**
+     * Grupo gMultaJuros (NT 2026.005) - informacoes de multa e juros.
+     * Informar a chave de acesso do CT-e referenciado para cobrar multa e juros.
+     * @param stdClass $std
+     * @return DOMElement
+     */
+    public function taggMultaJuros($std)
+    {
+        $possible = ['chCTeRef'];
+        $std = $this->equilizeParameters($std, $possible);
+        $this->gMultaJuros = $this->dom->createElement("gMultaJuros");
+        $this->dom->addChild(
+            $this->gMultaJuros,
+            "chCTeRef",
+            $std->chCTeRef,
+            true,
+            "# <gMultaJuros> - Chave de acesso do CTe Referenciado para cobrar multa e juros"
+        );
+        return $this->gMultaJuros;
+    }
+
+    /**
+     * Grupo gTribSN (NT 2026.005) - Tributacao do IBS e da CBS pelo Simples Nacional.
+     * Anexado em o IBSCBS, apos gIBSCBS e antes de gEstornoCred.
+     * Informar ao menos um dos grupos (gIBSSN e/ou gCBSSN).
+     * @param stdClass $std
+     * @return DOMElement
+     * @throws DOMException
+     */
+    public function taggTribSN(stdClass $std): DOMElement
+    {
+        $possible = [
+            'pIBSSN', // Aliquota do IBS SN 3v2-4
+            'vIBSSN', // Valor do IBS SN 13v2
+            'pCBSSN', // Aliquota da CBS SN 3v2-4
+            'vCBSSN', // Valor da CBS SN 13v2
+        ];
+        $std = $this->equilizeParameters($std, $possible);
+        $identificador = "<IBSCBS/gTribSN> -";
+        $gTribSN = $this->dom->createElement("gTribSN");
+        if (!is_null($std->pIBSSN) || !is_null($std->vIBSSN)) {
+            $gIBSSN = $this->dom->createElement("gIBSSN");
+            $this->dom->addChild(
+                $gIBSSN,
+                "pIBSSN",
+                $this->conditionalNumberFormatting($std->pIBSSN, 4),
+                true,
+                "$identificador Aliquota do IBS SN (pIBSSN)"
+            );
+            $this->dom->addChild(
+                $gIBSSN,
+                "vIBSSN",
+                $this->conditionalNumberFormatting($std->vIBSSN),
+                true,
+                "$identificador Valor do IBS SN (vIBSSN)"
+            );
+            $gTribSN->appendChild($gIBSSN);
+        }
+        if (!is_null($std->pCBSSN) || !is_null($std->vCBSSN)) {
+            $gCBSSN = $this->dom->createElement("gCBSSN");
+            $this->dom->addChild(
+                $gCBSSN,
+                "pCBSSN",
+                $this->conditionalNumberFormatting($std->pCBSSN, 4),
+                true,
+                "$identificador Aliquota da CBS SN (pCBSSN)"
+            );
+            $this->dom->addChild(
+                $gCBSSN,
+                "vCBSSN",
+                $this->conditionalNumberFormatting($std->vCBSSN),
+                true,
+                "$identificador Valor da CBS SN (vCBSSN)"
+            );
+            $gTribSN->appendChild($gCBSSN);
+        }
+        if (!$gTribSN->hasChildNodes()) {
+            $this->dom->errors[] = "$identificador Informe ao menos um dos grupos gIBSSN ou gCBSSN";
+        }
+        $this->gTribSN = $gTribSN;
+        return $gTribSN;
     }
 
     public function tagIBSCBS(stdClass $std): DOMElement
